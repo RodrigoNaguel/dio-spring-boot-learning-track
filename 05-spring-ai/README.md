@@ -1,85 +1,104 @@
-# DIO Spring Boot - Final Project 05: Spring AI (budgeting)
+# DIO Spring Boot - Projeto Final 05: Spring AI (Budgeting)
 
-## Introduction
+API de controle financeiro pessoal construída com Spring Boot e **Spring AI**, capaz de processar comandos de voz para registrar e consultar transações financeiras, mantendo uma arquitetura em camadas bem definida.
 
-This final module applies Spring AI in a budgeting API while preserving the same layered architecture used across the track.
+## O que o projeto faz
 
-The goal is to integrate AI capabilities without bypassing domain and use case boundaries.
+A aplicação permite gerenciar transações financeiras (receitas e despesas por categoria) tanto por endpoints REST tradicionais quanto por comandos de áudio processados por Inteligência Artificial:
 
-## Code Context
+- **Cadastro e consulta de transações via REST** (`POST /transactions`, `GET /transactions`, `GET /transactions/{category}`).
+- **Listagem de categorias disponíveis** (`GET /transactions/categories`).
+- **Assistente financeiro por voz** (`POST /transactions/ai`), que recebe um arquivo de áudio, transcreve a fala do usuário, interpreta a intenção utilizando LLM com *Tool Calling* para executar casos de uso da aplicação e devolve a resposta sintetizada em áudio (`audio/mp3`).
 
-The project processes voice commands to create and query financial transactions.
+## Arquitetura em Camadas
 
-Primary flow:
+O código está organizado sob `src/main/java/dio/budgeting` em três camadas principais:
 
-1. Client uploads an audio file.
-2. Audio is transcribed into text.
-3. The model selects an application tool/use case.
-4. The use case persists or queries transaction data.
-5. The final response is converted to audio.
+- **`domain`**: Entidades de domínio (`Transaction`, `Category`) e contratos de repositório (`TransactionRepository`), isolando as regras centrais do negócio de detalhes de infraestrutura.
+- **`application`**: Casos de uso da aplicação (`CreateTransaction`, `ReadTransactions`, etc.) e ferramentas expostas ao modelo de IA (`TransactionTools`), compartilhadas entre os adaptadores REST e o fluxo de IA.
+- **`infrastructure`**: Adaptadores de entrada e saída — controladores HTTP (`TransactionController`), persistência JPA e configurações de integração com os modelos da OpenAI via Spring AI.
 
-## Project Structure
+## Fluxo Principal (Voz -> IA -> Voz)
 
-- `src/main/java/dio/budgeting/domain`
-  - Domain model and repository contract.
-- `src/main/java/dio/budgeting/application`
-  - Use cases used by both REST and AI tool calling.
-- `src/main/java/dio/budgeting/infrastructure`
-  - HTTP adapters, JPA adapters, and integration glue.
+No endpoint `POST /transactions/ai`, o processamento segue o pipeline:
 
-## Module-Specific Topics
-
-### Speech-to-text
-
-- Uses `TranscriptionModel` for audio transcription.
-- Model settings are configured in `application.properties`.
-
-### Tool calling
-
-- `ChatClient` registers use-case tools.
-- `@Tool` methods expose business capabilities to the model.
-
-### Text-to-speech
-
-- `TextToSpeechModel` produces MP3 output from final text.
-- AI endpoint returns generated audio.
-
-## Spring AI Documentation
-
-- Spring AI Reference: https://docs.spring.io/spring-ai/reference/index.html
-- ChatModel API: https://docs.spring.io/spring-ai/reference/api/chatmodel.html
-- ChatClient API: https://docs.spring.io/spring-ai/reference/api/chatclient.html
-- Tools API: https://docs.spring.io/spring-ai/reference/api/tools.html
-- Audio Transcriptions API: https://docs.spring.io/spring-ai/reference/api/audio/transcriptions.html
-- Audio Speech API: https://docs.spring.io/spring-ai/reference/api/audio/speech.html
-
-## Shared Architecture References
-
-Common architecture concepts are documented in the root README:
-
-- [DDD layers](../README.md#ddd-layered-architecture)
-- [Class vs record](../README.md#java-class-vs-java-record-in-domain-modeling)
-- [Strong typed identifiers](../README.md#strong-typed-identifiers)
-- [Repository pattern](../README.md#repository-pattern)
-- [Use cases and Clean Architecture](../README.md#use-cases-and-clean-architecture)
-- [Docker Compose support](../README.md#docker-compose-support-in-development)
-
-## How to Run
-
-Set your OpenAI API key:
-
-```bash
-export OPENAI_API_KEY="your_api_key_here"
+```text
+Áudio (MultipartFile)
+  -> TranscriptionModel (Speech-to-Text: transcreve o áudio em texto)
+  -> ChatClient + Tool Calling (interpreta a solicitação e invoca os casos de uso via TransactionTools)
+  -> TextToSpeechModel (Text-to-Speech: converte a resposta textual em áudio MP3)
 ```
 
-Run the application and tests:
+## Como Executar
 
+### Pré-requisitos
+- Java 21+
+- Docker e Docker Compose (para o banco de dados PostgreSQL)
+- Chave de API da OpenAI (`OPENAI_API_KEY`)
+
+### Passo a passo
+
+1. Defina a variável de ambiente com a sua chave da OpenAI:
+   ```bash
+   export OPENAI_API_KEY="sua-chave-aqui"
+   ```
+
+2. Suba os serviços de infraestrutura com Docker Compose (na pasta `05-spring-ai`):
+   ```bash
+   docker compose up -d
+   ```
+
+3. Execute a aplicação com o Gradle Wrapper:
+   ```bash
+   ./gradlew bootRun
+   ```
+
+A API ficará disponível em `http://localhost:8080`.
+
+## Melhorias Implementadas no Fork
+
+Além da base original da trilha, foram adicionadas as seguintes melhorias em `TransactionController`:
+
+1. **Validação de arquivo de áudio em `POST /transactions/ai`**:
+   - Verifica se o parâmetro `file` é nulo ou está vazio (`file == null || file.isEmpty()`), retornando `400 Bad Request` (`ResponseEntity.badRequest().build()`) antes de acionar os modelos de IA.
+2. **Novo endpoint `GET /transactions/categories`**:
+   - Retorna `200 OK` com todas as categorias suportadas pelo domínio (`Category.values()`), facilitando a descoberta das categorias válidas pelos clientes da API.
+
+## Exemplos de Teste via `curl`
+
+### Listar categorias disponíveis
 ```bash
-./gradlew bootRun
-./gradlew test
+curl -X GET http://localhost:8080/transactions/categories
 ```
 
-## Notes
+### Criar uma transação via REST
+```bash
+curl -X POST http://localhost:8080/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"description": "Supermercado", "amount": 150.00, "category": "FOOD"}'
+```
 
-- Educational final project focused on AI plus architectural discipline.
-- External provider integration tests may require active credentials.
+### Listar todas as transações
+```bash
+curl -X GET http://localhost:8080/transactions
+```
+
+### Enviar comando de áudio para o endpoint de IA
+```bash
+curl -X POST http://localhost:8080/transactions/ai \
+  -F "file=@comando.mp3" \
+  --output resposta.mp3
+```
+
+### Testar validação de áudio vazio (deve retornar HTTP 400)
+```bash
+touch vazio.mp3
+curl -i -X POST http://localhost:8080/transactions/ai \
+  -F "file=@vazio.mp3"
+```
+
+## Aprendizados com Spring AI
+
+- **Abstração unificada de modelos**: O Spring AI fornece interfaces padronizadas (`TranscriptionModel`, `ChatClient`, `TextToSpeechModel`) que simplificam a integração com provedores como a OpenAI sem acoplar a lógica de negócio.
+- **Tool Calling desacoplado**: Expor os casos de uso da camada `application` como ferramentas permite que o LLM execute ações reais (criar e consultar transações) respeitando as mesmas regras e contratos da API REST.
+- **Boas práticas na borda HTTP**: Validar entradas (como arquivos de áudio vazios ou nulos) no controller evita chamadas desnecessárias e custosas às APIs externas de IA.
